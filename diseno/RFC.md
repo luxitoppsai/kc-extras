@@ -2,7 +2,7 @@
 type: rfc
 proyecto: "analytics-knowledge-center"
 rfc: RFC-001
-estado: aceptado   # borrador | en-revision | aceptado | rechazado | superado
+estado: en-revision   # borrador | en-revision | aceptado | rechazado | superado — §6.6 (sin UC) pendiente de OK
 fecha: 2026-11-29
 fecha_aceptado: 2026-11-29
 fase_actual: 4  # cerrada en el laboratorio; siguiente: paso al banco
@@ -572,6 +572,58 @@ Más resultados:
   no encuentra nada, porque el texto va como parámetro.
 - G1 a G4 validadas por Luis el 2026-11-30.
 
+### 6.6 Cambio de arquitectura: sin Unity Catalog (propuesto 2026-12-01, ADR-004)
+
+**Por qué.** En el banco no se puede dar ningún permiso de Unity Catalog. La App no llega a las
+tablas y nada puede escribir en el Volume. Reemplaza las filas «Ingesta», «Almacenamiento» y
+«Disparo del indexado» de §4, además de ADR-001.
+
+**Flujo nuevo**
+
+```
+coaa-* (sin cambios)          analytics-knowledge-center               Databricks
+  README.md, docs/  ──lee──▶  kc-refresh (GitHub Actions)              App kc_app
+                              1. lista repos <prefijo>* del owner        (sin UC,
+                              2. clon parcial: README.md + docs/          sin warehouse)
+                              3. kc_indexer.build → app/data/index.json
+                              4. npm build + bundle deploy + bundle run ─▶ index.json en memoria
+```
+
+**Piezas**
+
+| Pieza | Cambio |
+| --- | --- |
+| `.github/workflows/kc-refresh.yml` (nuevo) | Disparo con `schedule` (cada hora en días hábiles, ajustable), `workflow_dispatch` y `repository_dispatch` (`kc-docs`). `concurrency: kc-refresh` sin cancelar. Credenciales: `KC_GITHUB_TOKEN` (lectura de los `coaa-*`) y el SP de despliegue de Databricks (OAuth M2M o Vault) |
+| `src/kc_indexer/build.py` (nuevo) | CLI sin Spark: `--owner`, `--prefix`, `--out`. Usa `gh`/`git` para listar y clonar, `build_records` por repo y escribe `{generated_at, repos, models, docs, edges}`. Un repo que falla no detiene a los demás: queda con una alerta |
+| `src/kc_indexer/main.py`, `sql/ddl.sql`, `resources/kc_indexer.job.yml` | Se eliminan |
+| `app/kc_app/data.py` | `query()` y el SQL se reemplazan por la carga de `data/index.json`. `build_catalog`, `build_lineage` y `build_hits` no cambian. La búsqueda filtra en memoria |
+| `resources/kc_app.app.yml` | Sin `sql_warehouse` ni `uc_securable`. Sin variables `catalog`, `schema` ni `warehouse_id` |
+| `POST /api/refrescar` y el botón | Se eliminan. `/api/salud` y la barra lateral muestran `generated_at` |
+| `tools/rollout.sh`, `tools/reindexar.sh` | Se eliminan. `tools/build_index.sh` arma el índice en local con el `gh` del usuario |
+| `kc-workflows` | Pasa a ser opcional: un workflow `notify` de 1 paso que manda `repository_dispatch` al repo central |
+
+**Reglas que cambian**
+
+- `published_at` = fecha del último commit en `main` que tocó `README.md` o `docs/` (antes era la
+  hora de publicación). La regla de desactualizado (90 días) se mantiene.
+- Entran al KC todos los repos no archivados del owner con el prefijo. Ya no hace falta conectar
+  cada repo.
+
+**Supuestos a validar en el banco (antes de dar por cerrada la prueba)**
+
+1. Existe un token (PAT de cuenta de servicio o vía Vault) con lectura de todos los `coaa-*`.
+2. El runner del repo central llega al workspace y puede hacer `bundle deploy` de la App con el SP
+   de despliegue (permisos de workspace, no de UC).
+3. `index.json` con los repos reales cabe en el límite por archivo de las Apps.
+
+**Criterios de aceptación de la prueba**
+
+- En el laboratorio: `kc-refresh` arma el índice de los `coaa-mock-*`, despliega la App y todas las
+  pantallas (proyectos, modelos, linaje, salud, búsqueda) muestran lo mismo que con Delta.
+- Un push a `docs/` de un mock se ve en la App tras el siguiente disparo.
+- Las pruebas de Python y Vitest pasan, y el CI está en verde.
+- En el banco: los 3 supuestos de arriba se cumplen.
+
 ## 7. ¿Agente LLM?
 
 No. Publicar, indexar y mostrar documentación son procesos deterministas. La búsqueda global de la
@@ -586,6 +638,8 @@ fase 4 se evalúa en su momento y se registra como ADR si cambia algo.
 | La carpeta del repo queda vacía unos segundos mientras se publica (`fs rm -r` antes de copiar) | Diseñar la publicación sin esa ventana, en la fase 1 |
 | Límites del file arrival trigger | Señales en una carpeta plana. Plan B: job programado que compara `sha` |
 | Acciones de GitHub (`checkout`, `setup-cli`) no disponibles en el GitHub del banco | Validar en la fase 0.3. Plan B: copias internas |
+| Sin permisos de Unity Catalog en el banco (2026-12-01) | §6.6 / ADR-004: el índice se arma en GitHub y viaja dentro de la App. Plan B: carpetas del workspace con ACL (opción E) |
+| No se consigue un token de GitHub con lectura de los `coaa-*` | Plan B: opción E, donde cada repo sube su índice con su propio workflow |
 
 ## 9. Plan de entrega
 
