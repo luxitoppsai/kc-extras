@@ -2,7 +2,7 @@
 type: adr
 proyecto: analytics-knowledge-center
 adr: ADR-004
-estado: propuesto
+estado: aceptado
 fecha: 2026-12-01
 reemplaza: ADR-001
 tags: [adr]
@@ -34,9 +34,10 @@ arrival trigger, Delta y SQL Warehouse) depende de UC en sus tres tramos.
    - Compila el frontend y despliega la App con el bundle (`bundle deploy` + `bundle run`).
 2. Disparo: con un horario (red de seguridad), a mano (`workflow_dispatch`) y, si se quiere
    inmediatez, con un aviso opcional de cada repo `coaa-*` (`repository_dispatch`).
-3. La App carga `data/index.json` al arrancar y responde todo desde memoria, incluida la
+3. Si algún repo falla, no se escribe el índice ni se despliega: la App conserva el anterior.
+4. La App carga `data/index.json` al arrancar y responde todo desde memoria, incluida la
    búsqueda. No usa SQL Warehouse ni recursos de UC.
-4. `published_at` de un repo pasa a ser la fecha del último commit que tocó `README.md` o `docs/`.
+5. `published_at` de un repo pasa a ser la fecha del último commit que tocó `README.md` o `docs/`.
 
 ## Consecuencias
 - Desaparecen el Volume, las 4 tablas, `sql/ddl.sql`, el job `kc-indexer`, el file arrival
@@ -54,4 +55,4 @@ arrival trigger, Delta y SQL Warehouse) depende de UC en sus tres tramos.
 - Se pierde el botón «Actualizar ahora»: refrescar es correr el workflow. La App muestra la fecha
   del índice.
 
-Propuesto el 2026-12-01, pendiente de la aprobación de Luis. Ver RFC-001 §6.6.
+Aprobado por Luis el 2026-12-01 («vamos con la D para probar»). Ver RFC-001 §6.6.

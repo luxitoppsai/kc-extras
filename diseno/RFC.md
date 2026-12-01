@@ -2,10 +2,10 @@
 type: rfc
 proyecto: "analytics-knowledge-center"
 rfc: RFC-001
-estado: en-revision   # borrador | en-revision | aceptado | rechazado | superado — §6.6 (sin UC) pendiente de OK
+estado: aceptado   # borrador | en-revision | aceptado | rechazado | superado
 fecha: 2026-11-29
 fecha_aceptado: 2026-11-29
-fase_actual: 4  # cerrada en el laboratorio; siguiente: paso al banco
+fase_actual: 4  # cerrada; 2026-12-01 cambio a arquitectura sin UC (§6.6) probado en el laboratorio
 tags: [rfc, contrato]
 ---
 
@@ -572,7 +572,7 @@ Más resultados:
   no encuentra nada, porque el texto va como parámetro.
 - G1 a G4 validadas por Luis el 2026-11-30.
 
-### 6.6 Cambio de arquitectura: sin Unity Catalog (propuesto 2026-12-01, ADR-004)
+### 6.6 Cambio de arquitectura: sin Unity Catalog (aceptado 2026-12-01, ADR-004)
 
 **Por qué.** En el banco no se puede dar ningún permiso de Unity Catalog. La App no llega a las
 tablas y nada puede escribir en el Volume. Reemplaza las filas «Ingesta», «Almacenamiento» y
@@ -594,12 +594,12 @@ coaa-* (sin cambios)          analytics-knowledge-center               Databrick
 | Pieza | Cambio |
 | --- | --- |
 | `.github/workflows/kc-refresh.yml` (nuevo) | Disparo con `schedule` (cada hora en días hábiles, ajustable), `workflow_dispatch` y `repository_dispatch` (`kc-docs`). `concurrency: kc-refresh` sin cancelar. Credenciales: `KC_GITHUB_TOKEN` (lectura de los `coaa-*`) y el SP de despliegue de Databricks (OAuth M2M o Vault) |
-| `src/kc_indexer/build.py` (nuevo) | CLI sin Spark: `--owner`, `--prefix`, `--out`. Usa `gh`/`git` para listar y clonar, `build_records` por repo y escribe `{generated_at, repos, models, docs, edges}`. Un repo que falla no detiene a los demás: queda con una alerta |
+| `src/kc_indexer/build.py` (nuevo) | CLI sin Spark: `--owner`, `--prefix`, `--out`. Usa `gh`/`git` para listar y clonar, `build_records` por repo y escribe `{generated_at, repos, models, docs, edges}`. Si un repo falla, informa todos los fallos y termina en error sin escribir el índice: no se despliega y la App conserva el anterior |
 | `src/kc_indexer/main.py`, `sql/ddl.sql`, `resources/kc_indexer.job.yml` | Se eliminan |
 | `app/kc_app/data.py` | `query()` y el SQL se reemplazan por la carga de `data/index.json`. `build_catalog`, `build_lineage` y `build_hits` no cambian. La búsqueda filtra en memoria |
 | `resources/kc_app.app.yml` | Sin `sql_warehouse` ni `uc_securable`. Sin variables `catalog`, `schema` ni `warehouse_id` |
 | `POST /api/refrescar` y el botón | Se eliminan. `/api/salud` y la barra lateral muestran `generated_at` |
-| `tools/rollout.sh`, `tools/reindexar.sh` | Se eliminan. `tools/build_index.sh` arma el índice en local con el `gh` del usuario |
+| `tools/rollout.sh`, `tools/reindexar.sh`, `tools/validar_entorno.sh`, `sql/` | Se eliminan. `tools/build_index.sh` arma el índice en local con el `gh` del usuario |
 | `kc-workflows` | Pasa a ser opcional: un workflow `notify` de 1 paso que manda `repository_dispatch` al repo central |
 
 **Reglas que cambian**
@@ -623,6 +623,18 @@ coaa-* (sin cambios)          analytics-knowledge-center               Databrick
 - Un push a `docs/` de un mock se ve en la App tras el siguiente disparo.
 - Las pruebas de Python y Vitest pasan, y el CI está en verde.
 - En el banco: los 3 supuestos de arriba se cumplen.
+
+#### Resultados en el laboratorio (2026-12-01)
+
+- `tools/build_index.sh luxitoppsai coaa-mock` armó el índice de 4 repos: 10 modelos, 36 documentos
+  y 31 aristas, en 0,0 MB. Apareció `coaa-mock-sinworkflow`, que antes quedaba afuera por no tener
+  el workflow de publicación.
+- `bundle deploy -t dev` borró el job `kc-indexer` y dejó la App sin recursos de datos. Después de
+  `bundle run`, la App corre y `/api/salud`, `/api/catalogo` (4 repos, 10 modelos),
+  `/api/linaje`, `/api/buscar` y `/api/doc` responden con el índice nuevo.
+- Pruebas: 17 en Python (una nueva, de punta a punta: índice → API) y 11 en Vitest.
+- `kc-workflows`: `notify.yml` reemplaza a `publish-docs.yml` (tags `v2.0.0` y `v2`).
+- Pendiente: correr `kc-refresh` en GitHub y validar en el banco los 3 supuestos de arriba.
 
 ## 7. ¿Agente LLM?
 
